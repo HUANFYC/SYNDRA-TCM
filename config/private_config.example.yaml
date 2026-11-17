@@ -1,0 +1,12 @@
+{
+  "llm": {
+    "augmentation": {
+      "base_url": "",
+      "api_key": ""
+    },
+    "segmentation": {
+      "base_url": "",
+      "api_key": ""
+    }
+  }
+}

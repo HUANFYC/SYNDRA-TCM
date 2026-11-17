@@ -1,0 +1,5 @@
+{
+  "timeout_seconds": 120,
+  "max_attempts": 5,
+  "retry_delay_seconds": 2.0
+}
