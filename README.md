@@ -6,9 +6,11 @@ SYNDRA-TCM implements **SYNDRA: Syndrome Classification with Diagnostic Observat
 
 ## Model overview
 
-SYNDRA combines chief-complaint semantics with a diagnostic observation graph for syndrome prediction. A shared Chinese BERT encoder represents both the chief complaint and diagnostic observations. The graph branch learns relationships among observations within each case and aggregates them into a case representation.
+SYNDRA combines diagnostic observation graph learning with case-level adaptive fusion, using chief-complaint semantics and relationships among diagnostic observations for syndrome prediction. A shared Chinese BERT encoder represents both the chief complaint and diagnostic observations.
 
-A case-level Gate maps the two branch representations into a compact space to generate scaling coefficients. It scales the original branch representations, concatenates them, and passes the fused representation to a syndrome classifier. Training has two stages: first train the base model, then freeze its representations and train the Gate together with the final classifier layer.
+The graph learning module models relationships among observations within each case and aggregates them into a diagnostic observation graph representation. The adaptive fusion module uses a case-level Gate to adjust the relative contributions of the chief-complaint and graph representations. The scaled representations are concatenated and passed to a syndrome classifier.
+
+Training has two stages: first train the base model, then freeze its representations and train the Gate together with the final classifier layer.
 
 ![SYNDRA model architecture](assets/model-architecture.png)
 
