@@ -1,8 +1,8 @@
 """Portable identities and branch layout; usable without model dependencies."""
 from collections.abc import Mapping
 
-MODEL_FORMAT = "syndra_tcm_ccgraph_v2"
-CACHE_FORMAT = "syndra_tcm_ccgraph_features_v2"
+MODEL_FORMAT = "syndra_tcm_ccgraph_v3"
+CACHE_FORMAT = "syndra_tcm_ccgraph_features_v3"
 BRANCHES = ("cc", "graph")
 
 

@@ -9,6 +9,7 @@ from .checkpoint import atomic_save, load_bundle, save_bundle
 from .config import write_public
 from .data import CaseDataset, CaseCollator, read_jsonl, to_device, case_signature
 from .models import SyndraModel
+from .models.encoder import validate_bert_tokenizer
 from .training.engine import (seed_everything, fit_stage1, fit_stage2,
                               cache_features, classification_metrics, replay_cache)
 
@@ -47,7 +48,6 @@ def _callbacks(folder):
 def train_stage1(config):
     seed_everything(config["seed"], config["runtime"]["deterministic"])
     folder = Path(config["runtime"]["output_dir"])/"stage1"
-    folder.mkdir(parents=True, exist_ok=False)
     labels = _labels(config["data"]["labels"])
     train = read_jsonl(config["data"]["train"])
     dev = read_jsonl(config["data"]["dev"])
@@ -59,10 +59,10 @@ def train_stage1(config):
     tokenizer = AutoTokenizer.from_pretrained(encoder["pretrained_model"],
                     local_files_only=encoder["local_files_only"], use_fast=encoder["use_fast"])
     backbone = AutoModel.from_pretrained(encoder["pretrained_model"], local_files_only=encoder["local_files_only"])
-    if backbone.config.model_type != "bert" or encoder["max_length"] > backbone.config.max_position_embeddings:
-        raise ValueError("Expected BERT with a compatible maximum input length")
+    validate_bert_tokenizer(backbone, tokenizer, encoder)
     device = torch.device(config["runtime"]["device"])
     model = SyndraModel(backbone, len(labels), config).to(device)
+    folder.mkdir(parents=True, exist_ok=False)
     report = fit_stage1(model, _loader(train, tokenizer, config, shuffle=True),
                         _loader(dev, tokenizer, config, shuffle=False), device,
                         config["training"], len(labels), checkpoint_callback=_callbacks(folder))
@@ -134,8 +134,14 @@ def _verify_online_cache(model, cache, loader, device, config):
 
 
 @torch.no_grad()
-def predict(checkpoint, input_path, output_path, *, device, labeled):
+def predict(checkpoint, input_path, output_path, *, device, labeled, stage1_baseline=False):
+    if stage1_baseline and not labeled:
+        raise ValueError("Stage-1 baseline mode is available only for labeled evaluation")
     model, tokenizer, payload = load_bundle(checkpoint, torch.device(device))
+    if stage1_baseline and payload["stage"] != 1:
+        raise ValueError("--stage1-baseline requires a stage-1 checkpoint")
+    if not stage1_baseline and payload["stage"] != 2:
+        raise ValueError("SYNDRA requires a stage-2 checkpoint. For stage 1 use evaluate --stage1-baseline.")
     config = payload["config"]
     rows = read_jsonl(input_path, labeled=labeled)
     if labeled:

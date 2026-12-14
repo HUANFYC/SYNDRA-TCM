@@ -6,19 +6,15 @@ SYNDRA-TCM implements **SYNDRA: Syndrome Classification with Diagnostic Observat
 
 ## Model overview
 
-SYNDRA combines diagnostic observation graph learning with case-level adaptive fusion, using chief-complaint semantics and relationships among diagnostic observations for syndrome prediction. A shared Chinese BERT encoder represents both the chief complaint and diagnostic observations.
+SYNDRA uses a large language model (LLM) to augment training data and split diagnostic records into observations. A shared BERT encoder represents the chief complaint and each observation. The observations form a fully connected directed graph. The model learns edge weights independently for each direction and scales incoming messages with a receiver gain. A case-level Gate rescales the chief-complaint and graph representations before concatenation and classification.
 
-The graph learning module models relationships among observations within each case and aggregates them into a diagnostic observation graph representation. The adaptive fusion module uses a case-level Gate to adjust the relative contributions of the chief-complaint and graph representations. The scaled representations are concatenated and passed to a syndrome classifier.
-
-Training has two stages: first train the base model, then freeze its representations and train the Gate together with the final classifier layer.
+Stage 1 jointly trains the shared encoder, graph module, and classifier. Stage 2 freezes the feature extractors and updates only the Gate and the final classifier layer.
 
 ![SYNDRA model architecture](assets/model-architecture.png)
 
-*Architecture from the paper: shared encoding, observation graph learning, case-level gated fusion, and syndrome classification.*
+## Environment and installation
 
-## Experimental environment
-
-The experiments in this study used the following environment.
+The experiments used the following environment.
 
 | Component | Version |
 |---|---|
@@ -30,96 +26,101 @@ The experiments in this study used the following environment.
 | NumPy | 1.24.3 |
 | PyYAML | 6.0.3 |
 
-Both PyTorch and DGL use CUDA 11.7 builds. DGL was installed through the Conda channel `dglteam/label/cu117`, and PyTorch and Transformers were installed through pip.
-
-## Installation
-
-On a compute node, install the package from the repository root:
+Install the matching PyTorch and DGL builds, then run the following command from the repository root.
 
 ```bash
 python -m pip install -e .
 ```
 
-Dependencies are listed in [pyproject.toml](pyproject.toml).
+See [config/default.yaml](config/default.yaml) for model and training settings. BERT loads from local files by default. Prepare the pretrained model and its tokenizer before training.
 
 ## Data preparation
 
-One available dataset is TCM-SD, introduced by Ren et al. (2022) for TCM syndrome differentiation. Obtain the data through the original authors' release instructions, retain the source citation, and prepare the input format described below. See the [dataset repository](https://github.com/Borororo/ZY-BERT) and [original paper](https://aclanthology.org/2022.ccl-1.80/).
+### Dataset and input format
 
-Prepare the training, development, and test splits as labeled JSONL files, and the class names as an ordered JSON list. Set the training/development file locations and class-list location in [config/default.yaml](config/default.yaml). Supply the prepared test file to `evaluate` through `--input`.
+This study uses data derived from the TCM-SD dataset (Ren et al., 2022) for traditional Chinese medicine syndrome classification. The original dataset is licensed under CC BY-NC-SA 4.0. Obtain the data from the original dataset repository and prepare JSONL files with the fields below.
 
-Each JSONL record uses these fields:
+[Dataset Repository](https://github.com/Borororo/ZY-BERT) · [Original Paper](https://aclanthology.org/2022.ccl-1.80/) · [Dataset License](https://creativecommons.org/licenses/by-nc-sa/4.0/)
 
-| Field | Content |
+| Field | Description |
 |---|---|
-| `sample_id` | A unique identifier within the split |
-| `label` | The reference class index, required in training, development, and test records |
-| `chief_complaint` | Chief-complaint text |
-| `detection` | Original diagnostic observation text |
-| `observations` | A list of prepared observation expressions |
+| `sample_id` | Unique case identifier that must not overlap between training and validation sets |
+| `label` | Integer index of the syndrome in the class list |
+| `chief_complaint` | Chief complaint text |
+| `detection` | Original diagnostic record |
+| `observations` | List of segmented diagnostic observations |
 
-**Use an LLM to segment the nonempty `detection` texts in all three splits: training, development, and test. Save the expressions in each record's `observations` list before model training or evaluation.** The configuration stores data-file locations, not the observation lists themselves.
+Raw records may omit `observations`. Save the class names as an ordered JSON list in `data/labels.json`.
 
-Graph encoding uses `observations`; `detection` is retained for input signatures. Blank observations are discarded, and repeated nonblank occurrences remain separate nodes. Missing observations, an empty list for nonempty diagnostic text, or an input file with no valid observations will stop with a message asking for LLM segmentation. An individual case whose diagnostic text is genuinely empty may retain an empty list among otherwise prepared cases.
+Both augmentation and segmentation use an LLM. Copy the [configuration template](config/private_config.example.yaml) to `config/private_config.yaml` and fill in the service URL and API key under both `llm.augmentation` and `llm.segmentation`. Replace `MODEL_NAME` below with the model name for each task.
 
-### LLM segmentation
+### Data augmentation
 
-The [segmentation script](scripts/segment_observations.py) reads raw JSONL records and writes prepared records with `observations`. **No prompt text or prompt examples are provided.** Supply your own external prompt file; the script reads it without embedding a default prompt.
-
-Copy the [private configuration template](config/private_config.example.yaml) to `config/private_config.yaml` and fill `llm.segmentation.base_url` and `llm.segmentation.api_key` for your chat-completions-compatible service. Specify its model name with `--model`. Connection settings remain local. The request sends the external prompt and `detection`, without the case label or chief complaint.
+The [augmentation script](scripts/augment_cases.py) generates additional cases for each syndrome and merges them with the original training set. It excludes validation and test cases.
 
 ```bash
-python scripts/segment_observations.py --input data/raw_train.jsonl --output data/train.jsonl --model MODEL_NAME --prompt-file prompts/segmentation.txt
-python scripts/segment_observations.py --input data/raw_dev.jsonl --output data/dev.jsonl --model MODEL_NAME --prompt-file prompts/segmentation.txt
-python scripts/segment_observations.py --input data/raw_test.jsonl --output data/test.jsonl --model MODEL_NAME --prompt-file prompts/segmentation.txt
+python scripts/augment_cases.py \
+    --train data/raw_train.jsonl \
+    --labels data/labels.json \
+    --output data/augmented_train.jsonl \
+    --model MODEL_NAME \
+    --per-class 5 \
+    --timeout 120
 ```
 
-Replace `MODEL_NAME` and the file paths with your own values. Use `<SEG>` at observation boundaries in the output. The LLM identifies boundaries and may supply shared descriptions grounded in the original text so that observations retain their associated objects and qualifiers. The script parses the separators, checks that the observation list contains nonblank expressions, and preserves record identifiers, labels, and row order.
+The command above demonstrates data augmentation with a basic prompt template. To follow the method described in the paper, prepare your own knowledge cues, reference cases from the training set, and full prompts. Use `--context` for class-specific reference material and `--prompt-file` for a custom prompt.
 
-For results that differ in wording, use the same LLM during data preparation to assess whether the clinical meaning remains consistent, including the observations, body sites, qualifiers such as negation, degree, and time, and any added or omitted information. Segment and assess inconsistent results again, with manual review if inconsistencies persist, and supply the checked observations to the model. After the script's format checks, complete this semantic review in the data preparation workflow. Use the same segmentation model and external prompt for all three splits. Test data also require LLM segmentation before evaluation.
+### Diagnostic observation segmentation
 
-Timeout and retry settings are in [config/segmentation.yaml](config/segmentation.yaml). Successful results are cached next to the output in a `*.segmentation-cache.jsonl` file and can be reused with the same original text, model and external prompt. The script does not overwrite existing output or input files. Local `prompts/` and segmentation caches are ignored by Git.
-
-Training and evaluation read prepared files and do not call the LLM automatically.
-
-Clinical records, generated cases, model weights, caches, predictions, and logs are excluded from the repository.
-
-## Configuration
-
-Model, training, and runtime settings are defined in [config/default.yaml](config/default.yaml). Public configuration files and overrides reject unknown fields and alternative values for fixed implementation choices.
-
-Use a local BERT model/tokenizer directory or an existing local cache, since loading uses local files by default. Set the model location and data/output paths in the public configuration. Relative paths are resolved from the command's working directory.
-
-The empty [private configuration template](config/private_config.example.yaml) is separate from local credentials in ignored `config/private_config.yaml`. Offline training and evaluation do not load that file.
-
-Validate a configuration with:
+The [segmentation script](scripts/segment_observations.py) uses an LLM to split diagnostic records into individual observations. Supply your own segmentation prompt file. Specify `<SEG>` as the separator between observations in the prompt. Before sending records to an external model service, de-identify the data and confirm that you have permission to share it with that service.
 
 ```bash
-PYTHONPATH=src python -m syndra_tcm.cli --config config/default.yaml validate-config
+python scripts/segment_observations.py \
+    --input data/augmented_train.jsonl \
+    --output data/train.jsonl \
+    --model MODEL_NAME \
+    --prompt-file prompts/segmentation.txt
 ```
 
-For configuration validation and Stage 1, a partial override can be supplied before the subcommand, for example `--override config/run.yaml`. Stage 2 and evaluation use the checkpoint configuration and reject `--config` and `--override`.
+Repeat the segmentation step on the original validation and test sets to produce `data/dev.jsonl` and `data/test.jsonl`. The script checks basic formatting. Verify separately that the observations preserve the meaning of the source records.
 
-## Training and evaluation
+The repository excludes clinical cases, generated cases, full experimental prompts, and resources extracted from medical records.
 
-Train the base model:
+## Training
+
+### Stage 1
+
+Train the shared encoder, diagnostic observation graph module, and classifier jointly.
 
 ```bash
-PYTHONPATH=src python -m syndra_tcm.cli --config config/default.yaml train-stage1
+PYTHONPATH=src python -m syndra_tcm.cli \
+    --config config/default.yaml \
+    train-stage1
 ```
 
-Train the Gate and final classifier layer from the selected Stage 1 checkpoint:
+### Stage 2
+
+Load the best Stage 1 checkpoint and train the case-level Gate and the final classifier layer.
 
 ```bash
-PYTHONPATH=src python -m syndra_tcm.cli train-stage2 --stage1 outputs/run/stage1/best.pt --device cuda
+PYTHONPATH=src python -m syndra_tcm.cli \
+    train-stage2 \
+    --stage1 outputs/run/stage1/best.pt \
+    --device cuda
 ```
 
-Evaluate the checkpoint on the labeled test file after LLM segmentation:
+Both stages select the checkpoint with the highest validation Macro-F1.
+
+## Evaluation
+
+Evaluate the best Stage 2 checkpoint on the test set.
 
 ```bash
-PYTHONPATH=src python -m syndra_tcm.cli evaluate --checkpoint outputs/run/stage2/best.pt --input data/test.jsonl --output outputs/test_predictions.jsonl --device cuda
+PYTHONPATH=src python -m syndra_tcm.cli evaluate \
+    --checkpoint outputs/run/stage2/best.pt \
+    --input data/test.jsonl \
+    --output outputs/test_predictions.jsonl \
+    --device cuda
 ```
 
-Stage 2 checks that training and development data match the Stage 1 input signatures. Output stage folders and evaluation files are created without overwriting existing runs. Keep each `best.pt` together with its adjacent `tokenizer/` folder when moving checkpoints.
-
-Training uses cross entropy and selects checkpoints by full-development-set Macro-F1, retaining the first checkpoint on a tie. Macro-F1 includes every class in the label mapping.
+Evaluation reports accuracy and Macro-F1.

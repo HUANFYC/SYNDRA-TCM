@@ -5,9 +5,10 @@ from pathlib import Path
 import uuid
 import torch
 from transformers import BertConfig, BertModel, AutoTokenizer
-from .config import validate
+from .config import resolve_graph_output_dim, validate
 from .contracts import MODEL_FORMAT, require_model_format, validate_layout
 from .models import SyndraModel
+from .models.encoder import validate_bert_tokenizer
 from .training.engine import cpu_state
 
 FORMAT = MODEL_FORMAT
@@ -27,9 +28,10 @@ def atomic_save(value, path):
 
 
 def validate_bundle(payload):
+    """Validate the metadata of a current-format bundle."""
     if not isinstance(payload, Mapping):
         raise ValueError("Checkpoint must be a mapping")
-    require_model_format(payload.get("format", payload.get("checkpoint_format")))
+    require_model_format(payload.get("format"))
     if any(key in payload for key in ("vectorizer", "tfidf", "vocabulary", "idf")):
         raise ValueError("Unexpected statistical-branch fields in a two-branch checkpoint")
     if type(payload.get("stage")) is not int or payload["stage"] not in (1, 2):
@@ -50,11 +52,11 @@ def validate_bundle(payload):
         raise ValueError("Checkpoint requires public and backbone configurations")
     validate(config)
     if (backbone.get("model_type") != "bert"
-            or type(backbone.get("hidden_size")) is not int
             or type(backbone.get("max_position_embeddings")) is not int
             or config["encoder"]["max_length"] > backbone["max_position_embeddings"]):
         raise ValueError("Checkpoint requires BERT with a compatible input length")
-    dimensions = {"cc": backbone["hidden_size"], "graph": config["graph"]["output_dim"]}
+    hidden_size = backbone.get("hidden_size")
+    dimensions = {"cc": hidden_size, "graph": resolve_graph_output_dim(config["graph"], hidden_size)}
     validate_layout(payload, dimensions)
     report = payload.get("training_report")
     signatures = report.get("input_signatures") if isinstance(report, Mapping) else None
@@ -99,7 +101,8 @@ def load_bundle(path, device):
             or target[key].dtype != value.dtype for key, value in state.items()):
         raise ValueError("Checkpoint model keys/shapes/dtypes do not match the two-branch layout")
     model.load_state_dict(state, strict=True)
-    model.to(device).eval()
     tokenizer = AutoTokenizer.from_pretrained(path.parent/"tokenizer", local_files_only=True,
                                                use_fast=config["encoder"]["use_fast"])
+    validate_bert_tokenizer(backbone, tokenizer, config["encoder"])
+    model.to(device).eval()
     return model, tokenizer, payload

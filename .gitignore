@@ -21,3 +21,30 @@ dist/
 /tests/
 /prompts/
 *.segmentation-cache.jsonl
+
+# Local datasets and generated records
+*.jsonl
+*.csv
+*.tsv
+*.xlsx
+*.parquet
+
+# Model weights and cached features
+*.pth
+*.ckpt
+*.safetensors
+*.bin
+*.npy
+*.npz
+checkpoints/
+cache/
+
+# Private configuration
+config/private_config.yml
+config/private_config.*.yml
+!config/private_config.example.yml
+
+# Local development
+.idea/
+.vscode/
+.ipynb_checkpoints/

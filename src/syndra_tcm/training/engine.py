@@ -153,7 +153,7 @@ def cache_features(model, loader, device, *, checkpoint_id):
 
 def validate_cache(model, cache, class_count, *, checkpoint_id):
     if cache.get("format") != CACHE_FORMAT:
-        raise ValueError("Expected a cc/graph v2 feature cache")
+        raise ValueError("Unsupported feature cache format; expected "+CACHE_FORMAT)
     validate_layout(cache, model.dimensions)
     if not checkpoint_id or cache.get("checkpoint_id") != checkpoint_id:
         raise ValueError("Cache and stage-one checkpoint identities differ")

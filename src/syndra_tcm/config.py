@@ -4,6 +4,20 @@ import json
 import math
 from pathlib import Path
 
+def _validate_graph_output_dim(value):
+    if value != "auto" and (type(value) is not int or value <= 0):
+        raise ValueError('graph.output_dim must be "auto" or a positive integer')
+
+
+def resolve_graph_output_dim(graph, hidden_size):
+    if type(hidden_size) is not int or hidden_size <= 0:
+        raise ValueError("BERT hidden size must be a positive integer")
+    if hidden_size % graph["heads"]:
+        raise ValueError("BERT hidden size must be divisible by graph.heads")
+    output_dim = graph["output_dim"]
+    _validate_graph_output_dim(output_dim)
+    return hidden_size if output_dim == "auto" else output_dim
+
 
 def _read(path):
     text = Path(path).read_text(encoding="utf-8")
@@ -20,6 +34,10 @@ def _read(path):
 def _merge(target, override, path=""):
     for key, value in override.items():
         name = f"{path}.{key}".strip(".")
+        if name == "graph.output_dim":
+            _validate_graph_output_dim(value)
+            target[key] = value
+            continue
         if key not in target:
             raise ValueError(f"Unknown public configuration key: {name}")
         previous = target[key]
@@ -100,11 +118,11 @@ def validate(config):
     number("seed", integer=True)
     if config["seed"] < 0:
         raise ValueError("seed must be nonnegative")
-    for path in ("encoder.max_length", "graph.heads", "graph.output_dim",
-                 "gate.projection_dim",
+    for path in ("encoder.max_length", "graph.heads", "gate.projection_dim",
                  "gate.hidden_dim", "classifier.hidden_dim", "training.batch_size",
                  "training.max_epochs", "training.patience"):
         number(path, positive=True, integer=True)
+    _validate_graph_output_dim(config["graph"]["output_dim"])
     for path in ("graph.score_scale", "graph.qk_norm_eps", "graph.self_loop_weight",
                  "gate.layer_norm_eps", "training.optimizer.eps",
                  "training.stage1.bert_lr", "training.stage1.other_lr", "training.stage2.lr"):

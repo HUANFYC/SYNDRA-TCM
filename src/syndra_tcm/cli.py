@@ -20,6 +20,9 @@ def main(argv=None):
         predict.add_argument("--input", required=True)
         predict.add_argument("--output", required=True)
         predict.add_argument("--device", required=True)
+        if command == "evaluate":
+            predict.add_argument("--stage1-baseline", action="store_true",
+                                 help="Evaluate a stage-1 checkpoint without Gate (ablation only)")
     args = parser.parse_args(argv)
     if args.command in {"train-stage2", "predict", "evaluate"}:
         if args.config is not None or args.override is not None:
@@ -40,7 +43,8 @@ def main(argv=None):
     else:
         from .pipeline import predict
         print(predict(args.checkpoint, args.input, args.output, device=args.device,
-                      labeled=args.command == "evaluate"))
+                      labeled=args.command == "evaluate",
+                      stage1_baseline=getattr(args, "stage1_baseline", False)))
 
 
 if __name__ == "__main__":
